@@ -1,4 +1,4 @@
-﻿--!strict
+--!strict
 -- ServerGuard: Lightweight RemoteEvent payload & rate-limit validator for Roblox Luau
 
 local ServerGuard = {}
@@ -6,12 +6,18 @@ ServerGuard.__index = ServerGuard
 
 export type SchemaRule = {
     expectedType: string,
+    optional: boolean?,
     min: number?,
     max: number?,
     maxLength: number?,
 }
 
-function ServerGuard.new(cooldownSeconds: number?)
+export type ServerGuard = typeof(setmetatable({} :: {
+    _cooldown: number,
+    _lastCalls: { [number]: number },
+}, ServerGuard))
+
+function ServerGuard.new(cooldownSeconds: number?): ServerGuard
     return setmetatable({
         _cooldown = cooldownSeconds or 0.1,
         _lastCalls = {} :: { [number]: number },
@@ -19,25 +25,36 @@ function ServerGuard.new(cooldownSeconds: number?)
 end
 
 function ServerGuard:CheckRateLimit(player: Player): boolean
+    if typeof(player) ~= "Instance" or not player:IsA("Player") then
+        return false
+    end
+
     local now = os.clock()
     local last = self._lastCalls[player.UserId]
     if last and (now - last) < self._cooldown then
         return false
     end
+
     self._lastCalls[player.UserId] = now
     return true
 end
 
-function ServerGuard.ValidatePayload(payload: { [string]: any }, schema: { [string]: SchemaRule }): (boolean, string?)
+function ServerGuard.ValidatePayload(payload: any, schema: { [string]: SchemaRule }): (boolean, string?)
     if typeof(payload) ~= "table" then
         return false, "Payload must be a table"
     end
 
     for key, rule in pairs(schema) do
         local val = payload[key]
+
+        if val == nil and rule.optional then
+            continue
+        end
+
         if typeof(val) ~= rule.expectedType then
             return false, `Invalid type for '{key}': expected {rule.expectedType}, got {typeof(val)}`
         end
+
         if rule.expectedType == "number" then
             if val ~= val or val == math.huge or val == -math.huge then
                 return false, `NaN or Inf rejected for '{key}'`
@@ -57,7 +74,9 @@ function ServerGuard.ValidatePayload(payload: { [string]: any }, schema: { [stri
 end
 
 function ServerGuard:CleanupPlayer(player: Player)
-    self._lastCalls[player.UserId] = nil
+    if typeof(player) == "Instance" and player:IsA("Player") then
+        self._lastCalls[player.UserId] = nil
+    end
 end
 
 return ServerGuard
